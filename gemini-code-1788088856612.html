@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>GIS Web App - Realtime Cloud</title>
+  
+  <!-- CSS Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body, html { width: 100%; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    #map { width: 100%; height: 100%; z-index: 1; }
+    
+    /* Indicador de Estado de Conexión */
+    .status-bar {
+      position: absolute;
+      top: 15px;
+      left: 60px;
+      z-index: 1000;
+      background: #ffffff;
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: bold;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #28a745; }
+
+    /* Botones flotantes derecha */
+    .btn-float {
+      position: absolute;
+      z-index: 1000;
+      width: 50px;
+      height: 50px;
+      background-color: #ffffff;
+      border: none;
+      border-radius: 50%;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+      font-size: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    #btn-locate { bottom: 30px; right: 20px; color: #007bff; }
+    #btn-add { bottom: 90px; right: 20px; background-color: #28a745; color: white; }
+
+    /* Modal / Formulario */
+    .modal {
+      display: none;
+      position: fixed;
+      z-index: 2000;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background-color: rgba(0,0,0,0.5);
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-content {
+      background: white;
+      padding: 20px;
+      border-radius: 12px;
+      width: 100%;
+      max-width: 400px;
+      box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+    }
+    .modal-content h3 { margin-bottom: 15px; font-size: 18px; color: #111; }
+    .modal-content input, .modal-content textarea, .modal-content select {
+      width: 100%;
+      padding: 10px;
+      margin-bottom: 12px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      font-size: 14px;
+    }
+    .modal-buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 5px; }
+    .btn { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
+    .btn-save { background-color: #007bff; color: white; }
+    .btn-cancel { background-color: #6c757d; color: white; }
+
+    /* Estilo popup */
+    .popup-content strong { font-size: 15px; color: #111; }
+    .popup-badge { display: inline-block; background: #e9ecef; color: #495057; border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: bold; margin-top: 2px; }
+    .popup-desc { margin: 8px 0; font-size: 13px; color: #333; }
+    .btn-delete { color: #dc3545; background: none; border: none; cursor: pointer; font-weight: bold; font-size: 12px; padding: 0; margin-top: 4px; }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+  <!-- Estado Nube -->
+  <div class="status-bar">
+    <div class="status-dot"></div>
+    <span>Nube Activa</span>
+  </div>
+
+  <!-- Botones flotantes -->
+  <button id="btn-add" class="btn-float" title="Añadir marcador en el centro">+</button>
+  <button id="btn-locate" class="btn-float" title="Mi Ubicación">🎯</button>
+
+  <!-- Modal -->
+  <div id="modal" class="modal">
+    <div class="modal-content">
+      <h3 id="modal-title">Nuevo Marcador GIS</h3>
+      <input type="text" id="marker-name" placeholder="Título del punto" required>
+      <select id="marker-category">
+        <option value="General">📍 General</option>
+        <option value="Trabajo">💼 Trabajo</option>
+        <option value="Inspección">🔍 Inspección</option>
+        <option value="Interés">⭐ Punto de Interés</option>
+      </select>
+      <textarea id="marker-desc" rows="3" placeholder="Descripción o notas..."></textarea>
+      <div class="modal-buttons">
+        <button class="btn btn-cancel" onclick="closeModal()">Cancelar</button>
+        <button class="btn btn-save" onclick="saveMarker()">Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JS Leaflet -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- SDKs de Firebase (v9 Compat para HTML estático simple) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+
+  <script>
+    // 1. CONFIGURACIÓN DE FIREBASE
+    const firebaseConfig = {
+
+  apiKey: "AIzaSyBTTuQEe1sgliQ7dip_fBjA4aCI0yXmpbo",
+
+  authDomain: "prueba-97dfa.firebaseapp.com",
+
+  projectId: "prueba-97dfa",
+
+  storageBucket: "prueba-97dfa.firebasestorage.app",
+
+  messagingSenderId: "1026465426770",
+
+  appId: "1:1026465426770:web:5700872d68185ca2505e8b",
+
+  measurementId: "G-D4PJDQ2VGM"
+
+};
+
+
+    // Inicializar Firebase
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+    const markersCollection = db.collection("gis_markers");
+
+    // 2. Inicializar Mapa Leaflet
+    const map = L.map('map').setView([40.4167, -3.7037], 13);
+    const mapMarkersGroup = L.layerGroup().addTo(map);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap'
+    }).addTo(map);
+
+    let currentLatLng = null;
+
+    // 3. SINCRONIZACIÓN EN TIEMPO REAL (Escuchador activo de Firestore)
+    markersCollection.onSnapshot(snapshot => {
+      mapMarkersGroup.clearLayers(); // Limpiar mapa antes de redibujar
+      
+      snapshot.forEach(doc => {
+        const data = doc.data();
+        data.id = doc.id;
+        addMarkerToMap(data);
+      });
+    }, error => {
+      console.error("Error al sincronizar con la nube:", error);
+    });
+
+    function addMarkerToMap(data) {
+      const marker = L.marker([data.lat, data.lng]);
+      marker.bindPopup(`
+        <div class="popup-content">
+          <strong>${escapeHtml(data.name)}</strong><br>
+          <span class="popup-badge">${escapeHtml(data.category)}</span>
+          <p class="popup-desc">${escapeHtml(data.desc || '')}</p>
+          <hr style="margin: 6px 0; border: 0; border-top: 1px solid #eee;">
+          <button class="btn-delete" onclick="deleteMarker('${data.id}')">🗑️ Eliminar marcador</button>
+        </div>
+      `);
+      mapMarkersGroup.addLayer(marker);
+    }
+
+    function escapeHtml(text) {
+      if (!text) return '';
+      return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    // 4. Ubicación GPS
+    document.getElementById('btn-locate').addEventListener('click', () => {
+      if ('geolocation' in navigator) {
+        navigator.geolocation.getCurrentPosition(position => {
+          const { latitude, longitude } = position.coords;
+          map.setView([latitude, longitude], 17);
+          L.circle([latitude, longitude], { radius: position.coords.accuracy / 2, color: '#007bff' }).addTo(map);
+        }, () => alert("No se pudo obtener la ubicación GPS."), { enableHighAccuracy: true });
+      }
+    });
+
+    // 5. Crear y Guardar Marcador en la Nube
+    map.on('click', (e) => openModal(e.latlng));
+    document.getElementById('btn-add').addEventListener('click', () => openModal(map.getCenter()));
+
+    function openModal(latlng) {
+      currentLatLng = latlng;
+      document.getElementById('marker-name').value = '';
+      document.getElementById('marker-desc').value = '';
+      document.getElementById('modal').style.display = 'flex';
+    }
+
+    function closeModal() {
+      document.getElementById('modal').style.display = 'none';
+    }
+
+    async function saveMarker() {
+      const name = document.getElementById('marker-name').value;
+      const category = document.getElementById('marker-category').value;
+      const desc = document.getElementById('marker-desc').value;
+
+      if (!name) { alert("El título es obligatorio"); return; }
+
+      try {
+        // Enviar a la base de datos en la nube
+        await markersCollection.add({
+          lat: currentLatLng.lat,
+          lng: currentLatLng.lng,
+          name: name,
+          category: category,
+          desc: desc,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        closeModal();
+      } catch (err) {
+        alert("Error al guardar en la nube: " + err.message);
+      }
+    }
+
+    // 6. Eliminar Marcador en la Nube
+    window.deleteMarker = async function(id) {
+      try {
+        await markersCollection.doc(id).delete();
+      } catch (err) {
+        alert("Error al eliminar marcador: " + err.message);
+      }
+    };
+  </script>
+</body>
+</html>
